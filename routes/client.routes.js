@@ -351,8 +351,8 @@ router.get("/", auth, async (req, res) => {
 // ─── TRANSFERIR CLIENTE A OTRO VENDEDOR (solo admin) ──────────────────────────
 router.put("/:id/transfer", auth, async (req, res) => {
   try {
-    // Solo admin puede transferir
-    if (req.user.role !== 'admin') {
+    // Solo roles no-vendedor pueden transferir (admin, administrador, soporte)
+    if (req.user.role === 'vendedor' || req.user.role === 'client') {
       return res.status(403).json({ message: "Sin permisos para transferir clientes" });
     }
 
