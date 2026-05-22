@@ -32,6 +32,7 @@ const allowedOrigins = [
   "https://allprosum33.com",
   "https://www.allprosum33.com",
   "https://admin.allprosum33.com",  // agregar esta
+  "https://app.allprosum33.com",  // ← agrega esta línea
 ];
 
 app.use(cors({

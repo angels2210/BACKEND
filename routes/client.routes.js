@@ -348,33 +348,46 @@ router.get("/", auth, async (req, res) => {
   }
 });
 
-// ─── TRANSFERIR CLIENTE A OTRO VENDEDOR ──────────────────────────────────────
+// ─── TRANSFERIR CLIENTE A OTRO VENDEDOR (solo admin) ──────────────────────────
 router.put("/:id/transfer", auth, async (req, res) => {
   try {
-    const client = await Client.findByPk(req.params.id);
+    // Solo admin puede transferir
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ message: "Sin permisos para transferir clientes" });
+    }
+
+    const clientId = parseInt(req.params.id);
+    const { seller_id } = req.body;
+
+    if (!seller_id || isNaN(parseInt(seller_id))) {
+      return res.status(400).json({ message: "seller_id es requerido" });
+    }
+
+    const client = await Client.findByPk(clientId);
     if (!client) return res.status(404).json({ message: "Cliente no encontrado" });
 
-    const { seller_id } = req.body;
-    if (!seller_id) return res.status(400).json({ message: "Se requiere seller_id" });
+    // Verificar que el vendedor destino existe y tiene rol vendedor/admin
+    const newSeller = await User.findOne({
+      where: { id: parseInt(seller_id), role: ['vendedor', 'admin'] }
+    });
+    if (!newSeller) return res.status(404).json({ message: "Vendedor no encontrado" });
 
-    const seller = await User.findByPk(seller_id);
-    if (!seller) return res.status(404).json({ message: "Vendedor no encontrado" });
-
-    client.seller_id = seller_id;
+    const previousSellerId = client.seller_id;
+    client.seller_id = newSeller.id;
     await client.save();
-
-    const sellerName = `${seller.first_name || ''} ${seller.last_name || ''}`.trim() || seller.username;
 
     res.json({
       success: true,
+      message: `Cliente transferido a ${newSeller.first_name || newSeller.username}`,
       client: {
         id: client.id,
-        identification: client.identification,
         name: client.business_name || client.customer_name,
         seller: {
-          id: seller.id,
-          name: sellerName
-        }
+          id: newSeller.id,
+          name: `${newSeller.first_name || ''} ${newSeller.last_name || ''}`.trim() || newSeller.username,
+          seller_code: newSeller.seller_code
+        },
+        previous_seller_id: previousSellerId
       }
     });
   } catch (err) {

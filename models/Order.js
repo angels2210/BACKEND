@@ -19,7 +19,10 @@ const Order = sequelize.define("Order", {
   apply_discount: { type: DataTypes.BOOLEAN, defaultValue: false },
   dispatched_at: { type: DataTypes.DATE, allowNull: true },
   collected_at: { type: DataTypes.DATE, allowNull: true },
-  collection_reference: { type: DataTypes.STRING, defaultValue: '' }
+  collection_reference: { type: DataTypes.STRING, defaultValue: '' },
+  approved_at: { type: DataTypes.DATE, allowNull: true },
+  commission_generated: { type: DataTypes.BOOLEAN, defaultValue: false },
+  same_day_discount: { type: DataTypes.FLOAT, defaultValue: 0 },
 });
 
 module.exports = Order;

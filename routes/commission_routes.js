@@ -5,28 +5,34 @@ const auth = require('../middleware/auth.middleware');
 const sequelize = require('../config/database');
 
 // ─────────────────────────────────────────────────────────────────────────────
-// UTILIDADES DE SEMANA (lunes 00:00 → viernes 23:59:59)
+// UTILIDADES DE SEMANA (lunes 00:00 → domingo 23:59:59)
 // ─────────────────────────────────────────────────────────────────────────────
 
 function getWeekBounds(date) {
   const d = new Date(date);
-  const day = d.getDay(); // 0=dom,1=lun,...,5=vie,6=sab
+  const day = d.getDay(); // 0=dom,1=lun,...,6=sab
   const daysSinceMonday = day === 0 ? 6 : day - 1;
   const monday = new Date(d);
   monday.setDate(d.getDate() - daysSinceMonday);
   monday.setHours(0, 0, 0, 0);
+  // Semana completa lunes→domingo (sábado y domingo quedan dentro de la semana)
   const friday = new Date(monday);
-  friday.setDate(monday.getDate() + 4);
+  friday.setDate(monday.getDate() + 6);
   friday.setHours(23, 59, 59, 999);
   return { monday, friday };
 }
 
+// FIX #5: weekKey usando ISO 8601 correcto — evita semana 0 en enero
 function weekKey(date) {
-  const { monday } = getWeekBounds(date);
-  const y = monday.getFullYear();
-  const start = new Date(y, 0, 1);
-  const wn = Math.ceil(((monday - start) / 86400000 + start.getDay() + 1) / 7);
-  return `${y}-W${String(wn).padStart(2, '0')}`;
+  const d = new Date(date);
+  // Mover al jueves de la misma semana ISO (truco estándar)
+  const thursday = new Date(d);
+  thursday.setDate(d.getDate() - ((d.getDay() + 6) % 7) + 3);
+  const year = thursday.getFullYear();
+  const firstThursday = new Date(year, 0, 4); // 4 de enero siempre está en semana 1
+  firstThursday.setDate(firstThursday.getDate() - ((firstThursday.getDay() + 6) % 7) + 3);
+  const weekNum = Math.round((thursday - firstThursday) / (7 * 24 * 3600 * 1000)) + 1;
+  return `${year}-W${String(weekNum).padStart(2, '0')}`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -62,30 +68,58 @@ async function ensureTable() {
 //   - Comisión "pagada" SOLO cuando status = 'collected'
 //   - collected → se clasifica por collected_at (fecha del cobro)
 //   - approved/dispatched → se clasifica por createdAt (aún no cobrado)
+//
+// FIX #1: Contado collected
+//   - Se busca por collected_at igual que crédito
+//   - Si collected_at es NULL pero status=collected, se usa createdAt como fallback
+//   - Pedidos contado 'approved' aparecen como pendientes (esperando entrega física)
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function calcCommissionsForRange(sellerId, start, end) {
-  // Pedidos cobrados en este rango (por fecha de cobro)
+  // ── Pedidos COBRADOS en este rango (crédito Y contado) ──────────────────────
+  // Busca por collected_at; si es null (dato sucio), también los captura por createdAt
   const collectedOrders = await Order.findAll({
     where: {
       UserId: sellerId,
       status: 'collected',
-      collected_at: { [Op.between]: [start, end] }
+      [Op.or]: [
+        // Cobrado y la fecha de cobro cae en el rango
+        { collected_at: { [Op.between]: [start, end] } },
+        // Cobrado pero sin collected_at (dato sucio) → usar fecha de creación
+        {
+          collected_at: null,
+          createdAt: { [Op.between]: [start, end] }
+        }
+      ]
     },
     include: [{ model: OrderItem }]
   });
 
-  // Pedidos pendientes creados en este rango (aún no cobrados)
+  // ── Pedidos PENDIENTES creados/aprobados en este rango (aún no cobrados) ─────
+  // Incluye 'approved' (contado esperando entrega) y 'dispatched' (crédito enviado)
+  // FIX: usa approved_at si existe (pedidos aprobados en otra semana distinta a cuando
+  // fueron creados). Fallback a createdAt para pedidos legacy sin approved_at.
   const pendingOrders = await Order.findAll({
     where: {
       UserId: sellerId,
       status: { [Op.in]: ['approved', 'dispatched'] },
-      createdAt: { [Op.between]: [start, end] }
+      [Op.or]: [
+        { approved_at: { [Op.between]: [start, end] } },
+        { approved_at: null, createdAt: { [Op.between]: [start, end] } }
+      ]
     },
     include: [{ model: OrderItem }]
   });
 
-  const orders = [...collectedOrders, ...pendingOrders];
+  // Evitar duplicados (edge case: orden que cambia de semana)
+  const seenIds = new Set();
+  const orders = [];
+  for (const o of [...collectedOrders, ...pendingOrders]) {
+    if (!seenIds.has(o.id)) {
+      seenIds.add(o.id);
+      orders.push(o);
+    }
+  }
 
   let totalPaid = 0;
   let totalPending = 0;
@@ -202,7 +236,63 @@ async function autoClosePassedWeeks(sellerId) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RUTAS
+// FIX #4: /close-all-week va PRIMERO antes de /:sellerId
 // ─────────────────────────────────────────────────────────────────────────────
+
+// POST /commissions/close-all-week — cierra todos los vendedores (admin)
+// CRÍTICO: debe ir ANTES de /:sellerId para que Express no lo confunda con un ID
+router.post('/close-all-week', auth, async (req, res) => {
+  try {
+    await ensureTable();
+    if (!['administrador', 'admin'].includes(req.user.role)) {
+      return res.status(403).json({ message: 'Sin permiso' });
+    }
+
+    const targetDate = req.body.date ? new Date(req.body.date) : new Date();
+    const { monday, friday } = getWeekBounds(targetDate);
+    const wk = weekKey(targetDate);
+
+    const sellers = await User.findAll({
+      where: {
+        [Op.or]: [
+          { role: { [Op.in]: ['vendedor', 'seller'] } },
+          { seller_code: { [Op.not]: null } }
+        ]
+      }
+    });
+
+    const results = [];
+    for (const seller of sellers) {
+      const { rows, totalPaid, totalPending } = await calcCommissionsForRange(seller.id, monday, friday);
+      const totalAmount = Math.round((totalPaid + totalPending) * 100) / 100;
+
+      await sequelize.query(`
+        INSERT INTO "CommissionCuts"
+          (seller_id, week_key, week_start, week_end, total_paid, total_pending, total_amount, commission_count, closed, closed_at, created_at, updated_at)
+        VALUES
+          (:sid, :wk, :ws, :we, :tp, :tpend, :ta, :cnt, TRUE, NOW(), NOW(), NOW())
+        ON CONFLICT (seller_id, week_key) DO UPDATE SET
+          total_paid = EXCLUDED.total_paid,
+          total_pending = EXCLUDED.total_pending,
+          total_amount = EXCLUDED.total_amount,
+          commission_count = EXCLUDED.commission_count,
+          closed = TRUE, closed_at = NOW(), updated_at = NOW()
+      `, {
+        replacements: {
+          sid: seller.id, wk,
+          ws: monday.toISOString(), we: friday.toISOString(),
+          tp: totalPaid, tpend: totalPending, ta: totalAmount, cnt: rows.length
+        }
+      });
+      results.push({ seller_id: seller.id, username: seller.username, total_amount: totalAmount });
+    }
+
+    res.json({ message: `Corte registrado para ${results.length} vendedor(es)`, week_key: wk, results });
+  } catch (err) {
+    console.error('Error close all:', err);
+    res.status(500).json({ message: 'Error al cerrar cortes globales' });
+  }
+});
 
 // GET /commissions/:sellerId
 router.get('/:sellerId', auth, async (req, res) => {
@@ -336,56 +426,6 @@ router.post('/:sellerId/close-week', auth, async (req, res) => {
   } catch (err) {
     console.error('Error close week:', err);
     res.status(500).json({ message: 'Error al cerrar corte' });
-  }
-});
-
-// POST /commissions/close-all-week — cierra todos los vendedores (admin)
-// IMPORTANTE: va ANTES de /:sellerId para que Express no confunda la ruta
-router.post('/close-all-week', auth, async (req, res) => {
-  try {
-    await ensureTable();
-    if (!['administrador', 'admin'].includes(req.user.role)) {
-      return res.status(403).json({ message: 'Sin permiso' });
-    }
-
-    const targetDate = req.body.date ? new Date(req.body.date) : new Date();
-    const { monday, friday } = getWeekBounds(targetDate);
-    const wk = weekKey(targetDate);
-
-    const sellers = await User.findAll({
-      where: { role: { [Op.in]: ['vendedor', 'seller'] } }
-    });
-
-    const results = [];
-    for (const seller of sellers) {
-      const { rows, totalPaid, totalPending } = await calcCommissionsForRange(seller.id, monday, friday);
-      const totalAmount = Math.round((totalPaid + totalPending) * 100) / 100;
-
-      await sequelize.query(`
-        INSERT INTO "CommissionCuts"
-          (seller_id, week_key, week_start, week_end, total_paid, total_pending, total_amount, commission_count, closed, closed_at, created_at, updated_at)
-        VALUES
-          (:sid, :wk, :ws, :we, :tp, :tpend, :ta, :cnt, TRUE, NOW(), NOW(), NOW())
-        ON CONFLICT (seller_id, week_key) DO UPDATE SET
-          total_paid = EXCLUDED.total_paid,
-          total_pending = EXCLUDED.total_pending,
-          total_amount = EXCLUDED.total_amount,
-          commission_count = EXCLUDED.commission_count,
-          closed = TRUE, closed_at = NOW(), updated_at = NOW()
-      `, {
-        replacements: {
-          sid: seller.id, wk,
-          ws: monday.toISOString(), we: friday.toISOString(),
-          tp: totalPaid, tpend: totalPending, ta: totalAmount, cnt: rows.length
-        }
-      });
-      results.push({ seller_id: seller.id, username: seller.username, total_amount: totalAmount });
-    }
-
-    res.json({ message: `Corte registrado para ${results.length} vendedor(es)`, week_key: wk, results });
-  } catch (err) {
-    console.error('Error close all:', err);
-    res.status(500).json({ message: 'Error al cerrar cortes globales' });
   }
 });
 

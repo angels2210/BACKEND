@@ -47,10 +47,14 @@ router.get("/search", async (req, res) => {
       id:                   p.id,
       name:                 p.name,
       price:                p.price,
+      bulk_price:           p.bulk_price ?? null,
       unit_price:           p.unit_price ?? null,
       image_url:            p.image_url ?? null,
       category:             p.Category ? p.Category.name : null,
       stock:                p.stock ?? null,
+      sale_type:            p.sale_type ?? 'unit',
+      units_per_bulk:       p.units_per_bulk ?? null,
+      commission_rate:      p.commission_rate ?? 0.05,
       discount_percentage:  p.discount_percentage ?? null,
     }));
 

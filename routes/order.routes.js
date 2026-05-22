@@ -31,7 +31,6 @@ const uploadReceipt = multer({
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Crear pedido
-// NOTA: El stock se descuenta aquí al crear. No se vuelve a descontar en ningún otro estado.
 router.post("/", auth, validate(schemas.orderCreate), async (req, res) => {
   try {
     const {
@@ -76,7 +75,6 @@ router.post("/", auth, validate(schemas.orderCreate), async (req, res) => {
         commission_rate: commissionRate
       });
 
-      // ✅ Stock se descuenta UNA SOLA VEZ aquí al crear el pedido
       product.stock -= item.quantity;
       await product.save();
     }
@@ -367,16 +365,27 @@ router.put("/:id/status", auth, validate(schemas.status), async (req, res) => {
     });
     if (!order) return res.status(404).json({ message: "Orden no encontrada" });
 
-    // ✅ FIX: Se eliminó el bloque que descontaba stock al aprobar.
-    // El stock ya fue descontado al crear el pedido (POST /), no debe descontarse de nuevo.
-
-    // ✅ FIX: Devolver stock al rechazar sin importar el estado anterior (pending o approved),
-    // ya que el stock siempre fue descontado al crear el pedido.
-    if (status === 'rejected' && order.status !== 'rejected') {
+    if (status === 'approved' && order.status !== 'approved') {
+      // Descontar stock
       for (const item of order.OrderItems) {
         const product = await Product.findByPk(item.ProductId);
         if (product) {
-          product.stock += item.quantity;
+          const newStock = product.stock - item.quantity;
+          product.stock = newStock < 0 ? 0 : newStock;
+          await product.save();
+        }
+      }
+      // Guardar fecha de aprobación para que las comisiones de contado
+      // se clasifiquen por la semana en que realmente se aprobó el pedido,
+      // no por cuando fue creado (puede ser de otra semana).
+      order.approved_at = new Date();
+    }
+
+    if (status === 'rejected' && order.status === 'approved') {
+      for (const item of order.OrderItems) {
+        const product = await Product.findByPk(item.ProductId);
+        if (product) {
+          product.stock = product.stock + item.quantity;
           await product.save();
         }
       }
@@ -405,8 +414,6 @@ router.put("/:id/payment-reference", auth, validate(schemas.paymentRef), async (
 });
 
 // Eliminar pedido
-// ✅ FIX: Se devuelve stock siempre, incluso si el pedido estaba en 'rejected',
-// porque al rechazar ya se devolvió el stock. Solo se omite si ya fue devuelto antes.
 router.delete("/:id", auth, async (req, res) => {
   try {
     const order = await Order.findByPk(req.params.id, {
@@ -414,8 +421,6 @@ router.delete("/:id", auth, async (req, res) => {
     });
     if (!order) return res.status(404).json({ message: "Pedido no encontrado" });
 
-    // Si el pedido fue rechazado, el stock ya fue devuelto al rechazarlo — no devolver de nuevo.
-    // Para cualquier otro estado (pending, approved, dispatched, collected), devolver stock.
     if (order.status !== 'rejected') {
       for (const item of order.OrderItems) {
         const product = await Product.findByPk(item.ProductId);
@@ -467,14 +472,18 @@ router.put("/:id/edit", auth, async (req, res) => {
       const subtotal = finalPrice * item.quantity;
       total += subtotal;
 
+      // FIX #3: conservar commission_rate al editar — antes se perdía y quedaba null
+      const commissionRate = item.commission_rate || product.commission_rate || 0.05;
+
       await OrderItem.create({
         OrderId: order.id,
         ProductId: product.id,
-        product_name: product.name,
+        product_name: item.display_name || product.name,
         quantity: item.quantity,
         price: finalPrice,
         original_price: originalPrice,
-        discount: discount
+        discount: discount,
+        commission_rate: commissionRate
       });
 
       product.stock -= item.quantity;
@@ -508,8 +517,15 @@ router.put("/:id/dispatch", auth, async (req, res) => {
       return res.status(400).json({ message: "Este pedido ya fue despachado" });
     }
 
-    // ✅ FIX: Se eliminó el bloque que descontaba stock al despachar si no estaba aprobado.
-    // El stock ya fue descontado al crear el pedido. No se toca aquí.
+    if (order.status !== 'approved') {
+      for (const item of order.OrderItems) {
+        const product = await Product.findByPk(item.ProductId);
+        if (product) {
+          product.stock = Math.max(0, product.stock - item.quantity);
+          await product.save();
+        }
+      }
+    }
 
     order.status = 'dispatched';
     order.dispatched_at = new Date();
