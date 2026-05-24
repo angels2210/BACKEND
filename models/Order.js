@@ -23,6 +23,7 @@ const Order = sequelize.define("Order", {
   approved_at: { type: DataTypes.DATE, allowNull: true },
   commission_generated: { type: DataTypes.BOOLEAN, defaultValue: false },
   same_day_discount: { type: DataTypes.FLOAT, defaultValue: 0 },
+  tenant_id: { type: DataTypes.INTEGER, allowNull: false }
 });
 
 module.exports = Order;

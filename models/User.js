@@ -16,7 +16,8 @@ const User = sequelize.define("User", {
   phone: { type: DataTypes.STRING, allowNull: true },
   address: { type: DataTypes.STRING, allowNull: true },
   type: { type: DataTypes.STRING, allowNull: true, defaultValue: 'natural' },
-  identification: { type: DataTypes.STRING, allowNull: true }
+  identification: { type: DataTypes.STRING, allowNull: true },
+  tenant_id: { type: DataTypes.INTEGER, allowNull: false }
 });
 
 module.exports = User;

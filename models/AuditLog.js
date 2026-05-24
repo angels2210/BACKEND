@@ -6,7 +6,8 @@ const AuditLog = sequelize.define("AuditLog", {
   username: { type: DataTypes.STRING, allowNull: true },
   action: DataTypes.STRING,
   details: DataTypes.TEXT,
-  ip_address: DataTypes.STRING
+  ip_address: DataTypes.STRING,
+  tenant_id: { type: DataTypes.INTEGER, allowNull: false }
 });
 
 module.exports = AuditLog;

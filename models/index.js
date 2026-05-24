@@ -8,7 +8,29 @@ const Setting = require("./Setting");
 const AuditLog = require("./AuditLog");
 const Client = require("./Client");
 
-// ─── Asociaciones existentes (sin cambios) ───────────────────────────────────
+// ─── Modelos SaaS ─────────────────────────────────────────────────────────────
+const Plan = require("./Plan");
+const Tenant = require("./Tenant");
+const Subscription = require("./Subscription");
+const SuperAdmin = require("./SuperAdmin");
+const Announcement = require("./Announcement");
+const SupportTicket = require("./SupportTicket");
+
+// ─── Asociaciones Tenant ↔ Plan ───────────────────────────────────────────────
+Tenant.belongsTo(Plan, { foreignKey: "plan_id", as: "Plan" });
+Plan.hasMany(Tenant, { foreignKey: "plan_id" });
+
+// ─── Asociaciones Subscription ────────────────────────────────────────────────
+Tenant.hasMany(Subscription, { foreignKey: "tenant_id" });
+Subscription.belongsTo(Tenant, { foreignKey: "tenant_id" });
+Subscription.belongsTo(Plan, { foreignKey: "plan_id" });
+Plan.hasMany(Subscription, { foreignKey: "plan_id" });
+
+// ─── Asociaciones SupportTicket ───────────────────────────────────────────────
+Tenant.hasMany(SupportTicket, { foreignKey: "tenant_id" });
+SupportTicket.belongsTo(Tenant, { foreignKey: "tenant_id" });
+
+// ─── Asociaciones existentes (sin cambios) ────────────────────────────────────
 User.hasMany(Order);
 Order.belongsTo(User);
 
@@ -27,18 +49,17 @@ Category.hasMany(Product, { foreignKey: "category_id" });
 User.hasMany(AuditLog);
 AuditLog.belongsTo(User);
 
-// ─── Nuevas asociaciones con Client ──────────────────────────────────────────
-
-// Un cliente puede tener muchos pedidos
+// ─── Asociaciones Client ──────────────────────────────────────────────────────
 Client.hasMany(Order, { foreignKey: "ClientId", as: "orders" });
 Order.belongsTo(Client, { foreignKey: "ClientId", as: "client" });
 
-// Un cliente puede estar vinculado a un User registrado (opcional)
 User.hasOne(Client, { foreignKey: "UserId", as: "clientProfile" });
 Client.belongsTo(User, { foreignKey: "UserId", as: "user" });
 
-// Un vendedor puede tener muchos clientes en su cartera
 User.hasMany(Client, { foreignKey: "seller_id", as: "cartera" });
 Client.belongsTo(User, { foreignKey: "seller_id", as: "seller" });
 
-module.exports = { User, Product, Order, OrderItem, Message, Category, Setting, AuditLog, Client };
+module.exports = {
+  User, Product, Order, OrderItem, Message, Category, Setting, AuditLog, Client,
+  Plan, Tenant, Subscription, SuperAdmin, Announcement, SupportTicket
+};

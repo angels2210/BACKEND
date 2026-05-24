@@ -24,7 +24,8 @@ const Message = sequelize.define("Message", {
     type: DataTypes.DATE,
     allowNull: true,
     defaultValue: null
-  }
+  },
+  tenant_id: { type: DataTypes.INTEGER, allowNull: false }
 });
 
 module.exports = Message;

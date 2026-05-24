@@ -23,7 +23,8 @@ const Product = sequelize.define("Product", {
     type: DataTypes.FLOAT,
     allowNull: true,
     defaultValue: 0.05
-  }
+  },
+  tenant_id: { type: DataTypes.INTEGER, allowNull: false }
 });
 
 Product.associate = (models) => {

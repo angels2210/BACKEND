@@ -2,21 +2,20 @@ const router = require("express").Router();
 const { Setting } = require("../models");
 const auth = require("../middleware/auth.middleware");
 
-// Helper para obtener un setting
-const getSetting = async (key, defaultValue) => {
-  const setting = await Setting.findOne({ where: { key } });
+// Helpers con scope de tenant
+const getSetting = async (key, tenantId, defaultValue) => {
+  const setting = await Setting.findOne({ where: { key, tenant_id: tenantId } });
   return setting ? JSON.parse(setting.value) : defaultValue;
 };
 
-// Helper para guardar un setting
-const setSetting = async (key, value) => {
-  await Setting.upsert({ key, value: JSON.stringify(value) });
+const setSetting = async (key, tenantId, value) => {
+  await Setting.upsert({ key, tenant_id: tenantId, value: JSON.stringify(value) });
 };
 
-// Logo
+// ─── Logo ─────────────────────────────────────────────────────────────────────
 router.get("/settings/logo", async (req, res) => {
   try {
-    const data = await getSetting("logo", { logo_url: "" });
+    const data = await getSetting("logo", req.tenant.id, { logo_url: "" });
     res.json(data);
   } catch (err) {
     res.status(500).json({ message: "Error al obtener logo" });
@@ -25,17 +24,17 @@ router.get("/settings/logo", async (req, res) => {
 
 router.put("/settings/logo", auth, async (req, res) => {
   try {
-    await setSetting("logo", { logo_url: req.body.logo_url });
+    await setSetting("logo", req.tenant.id, { logo_url: req.body.logo_url });
     res.json({ logo_url: req.body.logo_url });
   } catch (err) {
     res.status(500).json({ message: "Error al guardar logo" });
   }
 });
 
-// Banner
+// ─── Banner ───────────────────────────────────────────────────────────────────
 router.get("/settings/banner", async (req, res) => {
   try {
-    const data = await getSetting("banner", { title: "Bienvenido", subtitle: "", image_url: "" });
+    const data = await getSetting("banner", req.tenant.id, { title: "Bienvenido", subtitle: "", image_url: "" });
     res.json(data);
   } catch (err) {
     res.status(500).json({ message: "Error al obtener banner" });
@@ -45,17 +44,20 @@ router.get("/settings/banner", async (req, res) => {
 router.put("/settings/banner", auth, async (req, res) => {
   try {
     const { title, subtitle, image_url } = req.body;
-    await setSetting("banner", { title, subtitle, image_url });
+    await setSetting("banner", req.tenant.id, { title, subtitle, image_url });
     res.json({ title, subtitle, image_url });
   } catch (err) {
     res.status(500).json({ message: "Error al guardar banner" });
   }
 });
 
-// Contacto
+// ─── Contacto ─────────────────────────────────────────────────────────────────
 router.get("/settings/contact", async (req, res) => {
   try {
-    const data = await getSetting("contact", { phone: "+58 000 0000000", footerText: "ALLPROSUM 33, C.A. J-12345678-9" });
+    const data = await getSetting("contact", req.tenant.id, {
+      phone: "+58 000 0000000",
+      footerText: req.tenant.company_display_name || "ALLPROSUM 33, C.A."
+    });
     res.json(data);
   } catch (err) {
     res.status(500).json({ message: "Error al obtener contacto" });
@@ -65,24 +67,24 @@ router.get("/settings/contact", async (req, res) => {
 router.put("/settings/contact", auth, async (req, res) => {
   try {
     const { phone, footerText } = req.body;
-    await setSetting("contact", { phone, footerText });
+    await setSetting("contact", req.tenant.id, { phone, footerText });
     res.json({ phone, footerText });
   } catch (err) {
     res.status(500).json({ message: "Error al guardar contacto" });
   }
 });
 
-// Métodos de Pago
+// ─── Métodos de Pago ──────────────────────────────────────────────────────────
 const defaultPaymentMethods = [
-  { key: 'contado', label: 'De Contado', description: 'Efectivo / Divisas', enabled: true, instructions: 'Coordine la entrega del efectivo con su vendedor asignado o en nuestra sede física.' },
-  { key: 'credito', label: 'A Crédito', description: 'Pago posterior', enabled: true, instructions: 'Su pedido será procesado bajo modalidad de crédito. Sujeto a aprobación del departamento de cobranzas.' },
-  { key: 'pago_movil', label: 'Pago Móvil', description: 'Inmediato', enabled: true, instructions: '', bank: 'Banesco (0134)', phone: '0414-1234567', rif: 'J-12345678-9' },
-  { key: 'transferencia', label: 'Transferencia', description: 'Bancos Nacionales', enabled: true, instructions: '', bank: 'Provincial (0108)', account: '0108-xxxx-xxxx-xxxx-xxxx', rif: 'J-12345678-9' },
+  { key: "contado", label: "De Contado", description: "Efectivo / Divisas", enabled: true, instructions: "Coordine la entrega del efectivo con su vendedor." },
+  { key: "credito", label: "A Crédito", description: "Pago posterior", enabled: true, instructions: "Sujeto a aprobación del departamento de cobranzas." },
+  { key: "pago_movil", label: "Pago Móvil", description: "Inmediato", enabled: true, instructions: "", bank: "", phone: "", rif: "" },
+  { key: "transferencia", label: "Transferencia", description: "Bancos Nacionales", enabled: true, instructions: "", bank: "", account: "", rif: "" },
 ];
 
 router.get("/settings/payment-methods", async (req, res) => {
   try {
-    const data = await getSetting("payment_methods", defaultPaymentMethods);
+    const data = await getSetting("payment_methods", req.tenant.id, defaultPaymentMethods);
     res.json(data);
   } catch (err) {
     res.status(500).json({ message: "Error al obtener métodos de pago" });
@@ -91,18 +93,17 @@ router.get("/settings/payment-methods", async (req, res) => {
 
 router.put("/settings/payment-methods", auth, async (req, res) => {
   try {
-    const { methods } = req.body;
-    await setSetting("payment_methods", methods);
-    res.json({ success: true, methods });
+    await setSetting("payment_methods", req.tenant.id, req.body.methods);
+    res.json({ success: true, methods: req.body.methods });
   } catch (err) {
     res.status(500).json({ message: "Error al guardar métodos de pago" });
   }
 });
 
-// Tasa BCV
+// ─── Tasa BCV ─────────────────────────────────────────────────────────────────
 router.get("/bcv-rate", async (req, res) => {
   try {
-    const data = await getSetting("bcv-rate", { rate: 36.50, lastUpdated: new Date() });
+    const data = await getSetting("bcv-rate", req.tenant.id, { rate: 36.50, lastUpdated: new Date() });
     res.json(data);
   } catch (err) {
     res.status(500).json({ message: "Error al obtener tasa BCV" });
@@ -112,10 +113,30 @@ router.get("/bcv-rate", async (req, res) => {
 router.put("/bcv-rate", auth, async (req, res) => {
   try {
     const data = { rate: req.body.rate, lastUpdated: new Date() };
-    await setSetting("bcv-rate", data);
+    await setSetting("bcv-rate", req.tenant.id, data);
     res.json({ message: "Tasa actualizada", ...data });
   } catch (err) {
     res.status(500).json({ message: "Error al guardar tasa BCV" });
+  }
+});
+
+// ─── Alertas de stock ─────────────────────────────────────────────────────────
+router.get("/settings/stock-alerts", async (req, res) => {
+  try {
+    const data = await getSetting("stock_alerts", req.tenant.id, { enabled: true, threshold: 10 });
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ message: "Error al obtener configuración de alertas" });
+  }
+});
+
+router.put("/settings/stock-alerts", auth, async (req, res) => {
+  try {
+    const { enabled, threshold } = req.body;
+    await setSetting("stock_alerts", req.tenant.id, { enabled, threshold });
+    res.json({ enabled, threshold });
+  } catch (err) {
+    res.status(500).json({ message: "Error al guardar configuración de alertas" });
   }
 });
 
